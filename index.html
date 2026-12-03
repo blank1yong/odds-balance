@@ -33,6 +33,11 @@
       <section class="card">
         <label for="stake">总本金（元）</label>
         <input id="stake" type="number" value="200" />
+        <div class="row" id="modes" style="margin-top:12px">
+          <button type="button" id="mode-cover" class="on">保本</button>
+          <button type="button" id="mode-equal">均等回报</button>
+        </div>
+        <p>保本：买下的每一注，中了回报都不低于实际总注额。盖不住的注不买。全没中就没有回报。</p>
       </section>
       <section class="card">
         <h2>过关</h2>
@@ -53,6 +58,7 @@
       let seq = 1;
       const uid = () => "id" + seq++;
       let folds = [2, 3, 4];
+      let mode = "cover";
       let matches = [
         { id: uid(), name: "第1场", outcomes: [{ id: uid(), name: "胜", odds: "1.8" }, { id: uid(), name: "平", odds: "3.4" }] },
         { id: uid(), name: "第2场", outcomes: [{ id: uid(), name: "胜", odds: "2.1" }] },
@@ -126,7 +132,52 @@
           const payout = Math.round(stakes[i] * l.odds * 100) / 100;
           return { ...l, stake: stakes[i], payout, profit: Math.round((payout - actual) * 100) / 100, covers: payout + 1e-9 >= actual, low: ideals[i] < MIN };
         });
-        return { actual, lines, min: Math.min(...lines.map((l) => l.payout)), max: Math.max(...lines.map((l) => l.payout)), equal: total / invSum, changed: Math.abs(actual - total) > 0.001 };
+        return { actual, lines, min: Math.min(...lines.map((l) => l.payout)), max: Math.max(...lines.map((l) => l.payout)), equal: total / invSum, changed: Math.abs(actual - total) > 0.001, dropped: [] };
+      }
+      function ceilStep(value) {
+        return Math.max(MIN, Math.ceil((value - 1e-9) / STEP) * STEP);
+      }
+      function coverAllocate(total, named) {
+        if (!(total > 0)) return { error: "总本金必须大于 0" };
+        if (!named.length) return { error: "至少需要一注" };
+        const pool = named.slice().sort((a, b) => b.odds - a.odds);
+        let kept = [];
+        for (const line of pool) {
+          const trial = kept.concat([line]);
+          const weight = trial.reduce((sum, item) => sum + 1 / item.odds, 0);
+          if (weight <= 1 + 1e-9) kept = trial;
+        }
+        if (!kept.length) return { error: "这些赔率没法让任何一注盖住本金" };
+        let target = planTotal(total, kept.length);
+        let stakes = [];
+        for (let round = 0; round < kept.length + 2; round++) {
+          stakes = kept.map((line) => ceilStep(target / line.odds));
+          const spent = stakes.reduce((a, b) => a + b, 0);
+          if (spent <= target && kept.every((line, i) => stakes[i] * line.odds + 1e-6 >= target)) break;
+          if (spent > target) target = spent;
+          const still = kept.every((line, i) => stakes[i] * line.odds + 1e-6 >= target);
+          if (spent <= target && still) break;
+          const worst = kept.reduce((low, line, index) => (line.odds < kept[low].odds ? index : low), 0);
+          kept.splice(worst, 1);
+          if (!kept.length) return { error: "按 2 元取整后，这个本金盖不住任何一注" };
+          target = planTotal(total, kept.length);
+        }
+        const actual = stakes.reduce((a, b) => a + b, 0);
+        const lines = kept.map((line, i) => {
+          const payout = Math.round(stakes[i] * line.odds * 100) / 100;
+          return { ...line, stake: stakes[i], payout, profit: Math.round((payout - actual) * 100) / 100, covers: true, low: false };
+        });
+        const dropped = named.filter((line) => !kept.includes(line));
+        return {
+          actual,
+          lines,
+          min: Math.min(...lines.map((l) => l.payout)),
+          max: Math.max(...lines.map((l) => l.payout)),
+          equal: 0,
+          changed: Math.abs(actual - total) > 0.001,
+          dropped,
+          covered: true,
+        };
       }
       function renderFolds() {
         const box = document.getElementById("folds");
@@ -192,7 +243,7 @@
         const active = folds.filter((f) => f <= list.length);
         const blocked = folds.filter((f) => f > list.length);
         const tickets = active.flatMap((f) => ticketsFor(f, list));
-        const result = !folds.length ? { error: "至少勾选一种过关" } : tickets.length ? allocate(Number(document.getElementById("stake").value), tickets) : { error: "请为每场填写大于 1 的赔率" };
+        const result = !folds.length ? { error: "至少勾选一种过关" } : tickets.length ? (mode === "cover" ? coverAllocate : allocate)(Number(document.getElementById("stake").value), tickets) : { error: "请为每场填写大于 1 的赔率" };
         const out = document.getElementById("out");
         if (result.error) { out.innerHTML = '<div class="warn"></div>'; out.querySelector(".warn").textContent = result.error; return; }
         const notes = [];
@@ -200,11 +251,14 @@
         if (result.changed) notes.push("实际总注额为 " + money(result.actual) + " 元。");
         if (result.lines.some((l) => l.low)) notes.push("有注的理论注额不足 2 元，已至少分配 2 元。");
         if (result.lines.some((l) => !l.covers)) notes.push("有注中了也覆盖不了本金。");
+        if (result.dropped && result.dropped.length) notes.push("有 " + result.dropped.length + " 注和其余注放在一起无法保本，已不买：" + result.dropped.map((l) => l.name).join("；"));
         const rows = result.lines.map((l) => `<tr class="${l.covers ? "" : "bad"}"><td>${escape(l.name)}</td><td>${l.odds}</td><td>${l.stake} 元</td><td>${money(l.payout)} 元</td><td>${l.profit >= 0 ? "+" : ""}${money(l.profit)}</td></tr>`).join("");
         out.innerHTML = `<div class="stats"><div><span>实际总注额</span><b>${money(result.actual)} 元</b></div><div><span>回报区间</span><b>${money(result.min)}–${money(result.max)}</b></div><div><span>注数</span><b>${result.lines.length}</b></div></div>` + notes.map((n) => `<div class="warn">${escape(n)}</div>`).join("") + `<table><thead><tr><th>组合</th><th>赔率</th><th>注额</th><th>回报</th><th>盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
       }
       function escape(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
       document.getElementById("stake").oninput = draw;
+      document.getElementById("mode-cover").onclick = () => { mode = "cover"; document.getElementById("mode-cover").className = "on"; document.getElementById("mode-equal").className = ""; draw(); };
+      document.getElementById("mode-equal").onclick = () => { mode = "equal"; document.getElementById("mode-equal").className = "on"; document.getElementById("mode-cover").className = ""; draw(); };
       document.getElementById("add-match").onclick = () => {
         matches.push({ id: uid(), name: "第" + (matches.length + 1) + "场", outcomes: [{ id: uid(), name: "胜", odds: "" }] });
         draw();
