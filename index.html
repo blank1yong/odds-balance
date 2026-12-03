@@ -31,9 +31,10 @@
       .match-head { justify-content: space-between; }
       .versus { font-weight: 700; margin: 6px 0; }
       .play { margin-top: 8px; }
-      .odd { background: #0f1419; border: 1px solid #2a3844; border-radius: 8px; padding: 6px 8px; min-width: 72px; }
-      .odd span { display: block; color: #9aabba; font-size: 12px; }
-      .odd b { display: block; font-size: 16px; }
+      button.odd { background: #0f1419; border: 1px solid #2a3844; border-radius: 8px; padding: 6px 8px; min-width: 72px; text-align: left; }
+      button.odd span { display: block; color: #9aabba; font-size: 12px; }
+      button.odd b { display: block; font-size: 16px; }
+      button.odd.on span { color: #3a4b5c; }
       button:disabled { opacity: 0.6; cursor: wait; }
     </style>
   </head>
@@ -46,7 +47,7 @@
           <h2>在售赛事</h2>
           <button type="button" id="sport-refresh">刷新</button>
         </div>
-        <p>中国竞彩网当前在售的足球和篮球。只显示官方接口返回的盘口和小数赔率，读不到数据时不填场次。</p>
+        <p>中国竞彩网当前在售的足球和篮球，盘口和小数赔率都来自官方接口。点一个赔率就加进下方串关，同一场的选项留在同一场次里；再点一次取消。刷新后，开球时间已到或已过的场次不再显示。</p>
         <div class="row" id="sport-tabs">
           <button type="button" id="tab-football" class="on">足球</button>
           <button type="button" id="tab-basketball">篮球</button>
@@ -269,7 +270,7 @@
         const tickets = active.flatMap((f) => ticketsFor(f, list));
         const result = !folds.length ? { error: "至少勾选一种过关" } : tickets.length ? (mode === "cover" ? coverAllocate : allocate)(Number(document.getElementById("stake").value), tickets) : { error: "请为每场填写大于 1 的赔率" };
         const out = document.getElementById("out");
-        if (result.error) { out.innerHTML = '<div class="warn"></div>'; out.querySelector(".warn").textContent = result.error; return; }
+        if (result.error) { out.innerHTML = '<div class="warn"></div>'; out.querySelector(".warn").textContent = result.error; notifySport(); return; }
         const notes = [];
         if (blocked.length) notes.push(blocked.map((f) => f + " 串 1").join("、") + " 需要更多已填赔率的场次，这几项先不参与计算。");
         if (result.changed) notes.push("实际总注额为 " + money(result.actual) + " 元。");
@@ -278,6 +279,10 @@
         if (result.dropped && result.dropped.length) notes.push("有 " + result.dropped.length + " 注和其余注放在一起无法保本，已不买：" + result.dropped.map((l) => l.name).join("；"));
         const rows = result.lines.map((l) => `<tr class="${l.covers ? "" : "bad"}"><td>${escape(l.name)}</td><td>${l.odds}</td><td>${l.stake} 元</td><td>${money(l.payout)} 元</td><td>${l.profit >= 0 ? "+" : ""}${money(l.profit)}</td></tr>`).join("");
         out.innerHTML = `<div class="stats"><div><span>实际总注额</span><b>${money(result.actual)} 元</b></div><div><span>回报区间</span><b>${money(result.min)}–${money(result.max)}</b></div><div><span>注数</span><b>${result.lines.length}</b></div></div>` + notes.map((n) => `<div class="warn">${escape(n)}</div>`).join("") + `<table><thead><tr><th>组合</th><th>赔率</th><th>注额</th><th>回报</th><th>盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
+        notifySport();
+      }
+      function notifySport() {
+        if (typeof window.refreshSportSelection === "function") window.refreshSportSelection();
       }
       function escape(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
       document.getElementById("stake").oninput = draw;
@@ -287,26 +292,46 @@
         matches.push({ id: uid(), name: "第" + (matches.length + 1) + "场", outcomes: [{ id: uid(), name: "胜", odds: "" }] });
         draw();
       };
+      window.calculator = {
+        get matches() { return matches; },
+        set matches(value) { matches = value; },
+        uid,
+        draw,
+      };
       draw();
     </script>
     <script>
       (function () {
         const ENDPOINTS = {
-          football: "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry?channel=c&poolCode=had,hhad,ttg",
-          basketball: "https://webapi.sporttery.cn/gateway/uniform/basketball/getMatchCalculatorV1.qry?channel=c&poolCode=mnl,hdc,hilo",
+          football: "https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry?channel=c&poolCode=had,hhad,crs,ttg,hafu",
+          basketball: "https://webapi.sporttery.cn/gateway/uniform/basketball/getMatchCalculatorV1.qry?channel=c&poolCode=mnl,hdc,hilo,wnm",
         };
-        const PLAYS = {
-          football: [
-            { code: "HAD", key: "had", name: "胜平负", outcomes: [["h", "主胜"], ["d", "平"], ["a", "客胜"]] },
-            { code: "HHAD", key: "hhad", name: "让球胜平负", line: "让球", outcomes: [["h", "主胜"], ["d", "平"], ["a", "客胜"]] },
-            { code: "TTG", key: "ttg", name: "总进球", outcomes: [["s0", "0球"], ["s1", "1球"], ["s2", "2球"], ["s3", "3球"], ["s4", "4球"], ["s5", "5球"], ["s6", "6球"], ["s7", "7+球"]] },
-          ],
-          basketball: [
-            { code: "MNL", key: "mnl", name: "胜负", outcomes: [["h", "主胜"], ["a", "客胜"]] },
-            { code: "HDC", key: "hdc", name: "让分胜负", line: "让分", outcomes: [["h", "主胜"], ["a", "客胜"]] },
-            { code: "HILO", key: "hilo", name: "大小分", line: "盘口", outcomes: [["h", "大"], ["l", "小"]] },
-          ],
+        const POOL_ORDER = ["HAD", "HHAD", "TTG", "HAFU", "CRS", "MNL", "HDC", "HILO", "WNM"];
+        const POOL_NAME = {
+          HAD: "胜平负", HHAD: "让球胜平负", CRS: "比分", TTG: "总进球", HAFU: "半全场",
+          MNL: "胜负", HDC: "让分胜负", HILO: "大小分", WNM: "胜分差",
         };
+        const LINE_WORD = { HHAD: "让球", HDC: "让分", HILO: "盘口" };
+        const ORDER = {
+          HAD: ["h", "d", "a"],
+          HHAD: ["h", "d", "a"],
+          MNL: ["h", "a"],
+          HDC: ["h", "a"],
+          HILO: ["h", "l"],
+          TTG: ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"],
+          HAFU: ["hh", "hd", "ha", "dh", "dd", "da", "ah", "ad", "aa"],
+          CRS: ["s01s00", "s02s00", "s02s01", "s03s00", "s03s01", "s03s02", "s04s00", "s04s01", "s04s02", "s05s00", "s05s01", "s05s02", "s1sh", "s00s00", "s01s01", "s02s02", "s03s03", "s1sd", "s00s01", "s00s02", "s01s02", "s00s03", "s01s03", "s02s03", "s00s04", "s01s04", "s02s04", "s00s05", "s01s05", "s02s05", "s1sa"],
+          WNM: ["w1", "w2", "w3", "w4", "w5", "w6", "l1", "l2", "l3", "l4", "l5", "l6"],
+        };
+        const NAMED = {
+          h: "主胜", d: "平", a: "客胜",
+          s0: "0球", s1: "1球", s2: "2球", s3: "3球", s4: "4球", s5: "5球", s6: "6球", s7: "7+球",
+          hh: "胜胜", hd: "胜平", ha: "胜负", dh: "平胜", dd: "平平", da: "平负", ah: "负胜", ad: "负平", aa: "负负",
+          w1: "主胜1-5", w2: "主胜6-10", w3: "主胜11-15", w4: "主胜16-20", w5: "主胜21-25", w6: "主胜26+",
+          l1: "客胜1-5", l2: "客胜6-10", l3: "客胜11-15", l4: "客胜16-20", l5: "客胜21-25", l6: "客胜26+",
+          s1sh: "胜其他", s1sd: "平其他", s1sa: "负其他",
+        };
+        const SKIP_KEYS = new Set(["goalLine", "goalLineValue", "updateDate", "updateTime", "id"]);
         let sport = "football";
         let cache = { football: null, basketball: null };
         let fetchedAt = null;
@@ -331,78 +356,166 @@
           if (!Number.isFinite(n) || n <= 1) return "";
           return s;
         }
-        function sellingPools(match) {
-          const set = new Set();
-          for (const pool of match.poolList || []) {
-            if (pool && pool.poolStatus === "Selling" && pool.poolCode) set.add(String(pool.poolCode).toUpperCase());
-          }
-          return set;
+        function outcomeLabel(code, key) {
+          if (code === "HILO" && key === "h") return "大";
+          if (code === "HILO" && key === "l") return "小";
+          if (NAMED[key]) return NAMED[key];
+          const score = /^s(\d{2})s(\d{2})$/.exec(key);
+          if (score) return Number(score[1]) + ":" + Number(score[2]);
+          return key;
         }
-        function lineLabel(play, odds) {
+        function playTitle(code, odds) {
+          const name = POOL_NAME[code] || code;
           const raw = String((odds && (odds.goalLine || odds.goalLineValue)) || "").trim();
-          if (!raw || !play.line) return play.name;
-          return play.name + " " + play.line + " " + raw;
+          if (LINE_WORD[code] && raw) return name + " " + LINE_WORD[code] + " " + raw;
+          return name;
         }
-        function playsFor(match, kind) {
-          const selling = sellingPools(match);
+        function cellsFor(code, odds) {
+          const found = [];
+          for (const key of Object.keys(odds || {})) {
+            if (SKIP_KEYS.has(key) || /f$/i.test(key)) continue;
+            const text = oddText(odds[key]);
+            if (!text) continue;
+            found.push({ key, label: outcomeLabel(code, key), text });
+          }
+          const order = ORDER[code] || [];
+          found.sort((a, b) => {
+            const ia = order.indexOf(a.key);
+            const ib = order.indexOf(b.key);
+            if (ia < 0 && ib < 0) return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+            if (ia < 0) return 1;
+            if (ib < 0) return -1;
+            return ia - ib;
+          });
+          return found;
+        }
+        function sellingCodes(match) {
+          const codes = [];
+          for (const pool of match.poolList || []) {
+            if (pool && pool.poolStatus === "Selling" && pool.poolCode) codes.push(String(pool.poolCode).toUpperCase());
+          }
+          codes.sort((a, b) => {
+            const ia = POOL_ORDER.indexOf(a);
+            const ib = POOL_ORDER.indexOf(b);
+            if (ia < 0 && ib < 0) return a < b ? -1 : a > b ? 1 : 0;
+            if (ia < 0) return 1;
+            if (ib < 0) return -1;
+            return ia - ib;
+          });
+          return codes;
+        }
+        function playsFor(match) {
           const out = [];
-          for (const play of PLAYS[kind]) {
-            if (!selling.has(play.code)) continue;
-            const odds = match[play.key] || {};
-            const cells = [];
-            for (const [key, label] of play.outcomes) {
-              const text = oddText(odds[key]);
-              if (text) cells.push({ label, text });
-            }
-            if (cells.length) out.push({ name: lineLabel(play, odds), cells });
+          for (const code of sellingCodes(match)) {
+            const odds = match[code.toLowerCase()];
+            if (!odds || typeof odds !== "object") continue;
+            const cells = cellsFor(code, odds);
+            if (!cells.length) continue;
+            out.push({ code, name: playTitle(code, odds), cells });
           }
           return out;
         }
-        function matchesOf(json) {
-          const list = [];
+        function kickoffMs(match) {
+          const date = String(match.matchDate || "").trim();
+          let time = String(match.matchTime || "").trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+          if (/^\d{2}:\d{2}$/.test(time)) time += ":00";
+          if (!/^\d{2}:\d{2}:\d{2}$/.test(time)) return null;
+          const ms = Date.parse(date + "T" + time + "+08:00");
+          return Number.isFinite(ms) ? ms : null;
+        }
+        function splitFuture(json) {
+          const now = Date.now();
+          const future = [];
+          let hidden = 0;
+          let selling = 0;
           for (const day of json.value.matchInfoList) {
             for (const match of day.subMatchList || []) {
-              const selling = String(match.sellStatus) === "1" || match.matchStatus === "Selling";
-              if (!selling || String(match.isHide) === "1") continue;
-              list.push(match);
+              const onSale = String(match.sellStatus) === "1" || match.matchStatus === "Selling";
+              if (!onSale || String(match.isHide) === "1") continue;
+              selling += 1;
+              const ms = kickoffMs(match);
+              if (ms !== null && ms > now) future.push(match);
+              else hidden += 1;
             }
           }
-          list.sort((a, b) => String((a.matchDate || "") + " " + (a.matchTime || "")).localeCompare(String((b.matchDate || "") + " " + (b.matchTime || ""))));
-          return list;
+          future.sort((a, b) => String((a.matchDate || "") + " " + (a.matchTime || "")).localeCompare(String((b.matchDate || "") + " " + (b.matchTime || ""))));
+          return { future, hidden, selling };
         }
-        function sourceLine() {
+        function sourceIdOf(match) {
+          const id = match.matchId != null && match.matchId !== ""
+            ? String(match.matchId)
+            : [match.matchNumStr, match.matchDate, match.matchTime].filter(Boolean).join("-");
+          return sport + ":" + id;
+        }
+        function picked(sourceId, sourceKey) {
+          const row = window.calculator.matches.find((m) => m.sourceId === sourceId);
+          return !!(row && row.outcomes.some((o) => o.sourceKey === sourceKey));
+        }
+        function togglePick(data) {
+          const calc = window.calculator;
+          const row = calc.matches.find((m) => m.sourceId === data.sourceId);
+          if (row) {
+            const exists = row.outcomes.some((o) => o.sourceKey === data.sourceKey);
+            if (exists) {
+              row.outcomes = row.outcomes.filter((o) => o.sourceKey !== data.sourceKey);
+              if (!row.outcomes.length) calc.matches = calc.matches.filter((m) => m.sourceId !== data.sourceId);
+            } else {
+              row.outcomes.push({ id: calc.uid(), sourceKey: data.sourceKey, name: data.pick, odds: data.odds });
+            }
+          } else {
+            calc.matches.push({
+              id: calc.uid(),
+              sourceId: data.sourceId,
+              name: data.title,
+              outcomes: [{ id: calc.uid(), sourceKey: data.sourceKey, name: data.pick, odds: data.odds }],
+            });
+          }
+        }
+        function sourceLine(hidden) {
           const when = fetchedAt ? shanghai(fetchedAt) + "（北京时间）" : "尚未抓取";
-          return "数据来源：中国竞彩网 " + ENDPOINTS[sport] + "。抓取时间：" + when + "。";
+          const extra = hidden ? " 已隐藏 " + hidden + " 场开球时间已到或已过的场次。" : "";
+          return "数据来源：中国竞彩网 " + ENDPOINTS[sport] + "。抓取时间：" + when + "。" + extra;
         }
         function render() {
           document.getElementById("tab-football").className = sport === "football" ? "on" : "";
           document.getElementById("tab-basketball").className = sport === "basketball" ? "on" : "";
-          document.getElementById("sport-source").textContent = sourceLine();
           const box = document.getElementById("sport-list");
           const pack = cache[sport];
           if (!pack) {
+            document.getElementById("sport-source").textContent = sourceLine(0);
             box.textContent = "正在读取中国竞彩网在售场次…";
             return;
           }
           if (pack.error) {
+            document.getElementById("sport-source").textContent = sourceLine(0);
             box.innerHTML = '<div class="warn"></div>';
             box.querySelector(".warn").textContent = pack.error;
             return;
           }
-          const list = matchesOf(pack.json);
-          if (!list.length) {
+          const split = splitFuture(pack.json);
+          document.getElementById("sport-source").textContent = sourceLine(split.hidden);
+          if (!split.future.length) {
             box.innerHTML = '<div class="warn"></div>';
-            box.querySelector(".warn").textContent = "接口已返回，但当前没有在售场次。没有填入任何场次。";
+            box.querySelector(".warn").textContent = split.selling
+              ? "开球时间已到或已过的场次已隐藏。当前没有未开赛的在售场次。没有填入任何场次。"
+              : "接口已返回，但当前没有在售场次。没有填入任何场次。";
             return;
           }
-          box.innerHTML = list.map((match) => {
-            const plays = playsFor(match, sport);
+          box.innerHTML = split.future.map((match) => {
+            const plays = playsFor(match);
             const home = match.homeTeamAllName || match.homeTeamAbbName || "主队";
             const away = match.awayTeamAllName || match.awayTeamAbbName || "客队";
             const league = match.leagueAllName || match.leagueAbbName || "";
             const when = [match.matchDate, match.matchTime].filter(Boolean).join(" ");
+            const title = [match.matchNumStr, home + " vs " + away].filter(Boolean).join(" ");
+            const sourceId = sourceIdOf(match);
             const playHtml = plays.length
-              ? plays.map((play) => `<div class="play"><div class="label">${esc(play.name)}</div><div class="odds">${play.cells.map((c) => `<div class="odd"><span>${esc(c.label)}</span><b>${esc(c.text)}</b></div>`).join("")}</div></div>`).join("")
+              ? plays.map((play) => `<div class="play"><div class="label">${esc(play.name)}</div><div class="odds">${play.cells.map((cell) => {
+                const sourceKey = sourceId + "|" + play.code + "|" + cell.key;
+                const on = picked(sourceId, sourceKey) ? " on" : "";
+                return `<button type="button" class="odd${on}" data-source-id="${esc(sourceId)}" data-source-key="${esc(sourceKey)}" data-title="${esc(title)}" data-pick="${esc(play.name + " " + cell.label)}" data-odds="${esc(cell.text)}"><span>${esc(cell.label)}</span><b>${esc(cell.text)}</b></button>`;
+              }).join("")}</div></div>`).join("")
               : "<p>该场官方接口没有返回在售盘口赔率。</p>";
             return `<article class="fixture"><div class="match-head"><div><b>${esc(when)}</b> <span class="sport-meta">${esc(match.matchNumStr || "")}</span></div><div class="sport-meta">${esc(league)}</div></div><div class="versus">${esc(home)} vs ${esc(away)}</div>${playHtml}</article>`;
           }).join("");
@@ -436,11 +549,19 @@
           button.disabled = false;
           render();
         }
+        document.getElementById("sport-list").addEventListener("click", (event) => {
+          const button = event.target.closest("button.odd");
+          if (!button) return;
+          togglePick(button.dataset);
+          window.calculator.draw();
+        });
         document.getElementById("tab-football").onclick = () => { sport = "football"; render(); };
         document.getElementById("tab-basketball").onclick = () => { sport = "basketball"; render(); };
         document.getElementById("sport-refresh").onclick = refresh;
+        window.refreshSportSelection = render;
         refresh();
       })();
     </script>
+
   </body>
 </html>
