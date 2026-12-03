@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>体彩赔率均衡</title>
+    <style>
+      :root { color-scheme: light dark; font-family: "Segoe UI", "PingFang SC", sans-serif; }
+      body { margin: 0; background: #0f1419; color: #e7ecf1; }
+      main { max-width: 880px; margin: 0 auto; padding: 28px 16px 64px; }
+      h1 { font-size: 28px; margin: 0 0 8px; }
+      h2 { font-size: 18px; margin: 0; }
+      p { color: #9aabba; line-height: 1.5; }
+      .card { background: #182028; border: 1px solid #2a3844; border-radius: 12px; padding: 16px; margin: 14px 0; }
+      label, .label { display: block; font-weight: 600; margin-bottom: 8px; }
+      input { background: #0f1419; color: inherit; border: 1px solid #3a4b5c; border-radius: 8px; padding: 8px 10px; font: inherit; }
+      .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+      button { font: inherit; border-radius: 8px; border: 1px solid #3a4b5c; background: transparent; color: inherit; padding: 8px 12px; cursor: pointer; }
+      button.on { background: #d7e6f5; color: #10202c; border-color: #d7e6f5; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid #2a3844; }
+      th:first-child, td:first-child { text-align: left; }
+      .warn { background: #3a2a14; color: #f3d7a1; padding: 10px 12px; border-radius: 8px; margin: 8px 0; }
+      .stats { display: flex; gap: 16px; flex-wrap: wrap; }
+      .stat b { display: block; font-size: 18px; }
+      tr.bad td { color: #f0b4a2; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>体彩赔率均衡</h1>
+      <p>注额按赔率倒数分摊，再收到 2 元。可同时勾选 2 串 1、3 串 1、4 串 1，选中的组合一起分本金。</p>
+      <section class="card">
+        <label for="stake">总本金（元）</label>
+        <input id="stake" type="number" value="200" />
+      </section>
+      <section class="card">
+        <h2>过关</h2>
+        <p>点一下选中，再点一下取消。场次不够的串法会先跳过。</p>
+        <div id="folds" class="row"></div>
+      </section>
+      <section class="card">
+        <div class="row" style="justify-content: space-between">
+          <h2>场次</h2>
+          <button id="add-match" type="button">添加一场</button>
+        </div>
+        <div id="matches"></div>
+      </section>
+      <section class="card" id="out"></section>
+    </main>
+    <script>
+      const STEP = 2, MIN = 2;
+      let seq = 1;
+      const uid = () => "id" + seq++;
+      let folds = [2, 3, 4];
+      let matches = [
+        { id: uid(), name: "第1场", outcomes: [{ id: uid(), name: "胜", odds: "1.8" }, { id: uid(), name: "平", odds: "3.4" }] },
+        { id: uid(), name: "第2场", outcomes: [{ id: uid(), name: "胜", odds: "2.1" }] },
+        { id: uid(), name: "第3场", outcomes: [{ id: uid(), name: "负", odds: "1.9" }] },
+        { id: uid(), name: "第4场", outcomes: [{ id: uid(), name: "胜", odds: "1.7" }] },
+      ];
+      const money = (n) => n.toFixed(2);
+      function combos(items, size) {
+        const out = [];
+        const walk = (start, picked) => {
+          if (picked.length === size) { out.push(picked.slice()); return; }
+          for (let i = start; i < items.length; i++) { picked.push(items[i]); walk(i + 1, picked); picked.pop(); }
+        };
+        if (size > 0 && size <= items.length) walk(0, []);
+        return out;
+      }
+      function ready() {
+        return matches.map((m) => ({
+          ...m,
+          outcomes: m.outcomes.map((o) => ({ ...o, price: Number(o.odds) })).filter((o) => o.price > 1),
+        })).filter((m) => m.outcomes.length);
+      }
+      function ticketsFor(fold, list) {
+        const tickets = [];
+        for (const group of combos(list, fold)) {
+          let product = [[]];
+          for (const match of group) {
+            const next = [];
+            for (const partial of product) for (const o of match.outcomes)
+              next.push([...partial, { name: (match.name || "场次") + " " + (o.name || "选项"), odds: o.price }]);
+            product = next;
+          }
+          for (const legs of product) tickets.push({
+            name: fold + "串1 " + legs.map((l) => l.name).join(" × "),
+            odds: Math.round(legs.reduce((p, l) => p * l.odds, 1) * 1000) / 1000,
+          });
+        }
+        return tickets;
+      }
+      function planTotal(total, count) {
+        const minTotal = MIN * count;
+        const lower = Math.floor(total / STEP) * STEP;
+        const options = [lower, lower + STEP].filter((n) => n >= minTotal);
+        if (!options.length) return minTotal;
+        options.sort((a, b) => Math.abs(a - total) - Math.abs(b - total) || a - b);
+        return options[0];
+      }
+      function allocate(total, named) {
+        if (!(total > 0)) return { error: "总本金必须大于 0" };
+        if (!named.length) return { error: "至少需要一注" };
+        const inv = named.map((l) => 1 / l.odds);
+        const invSum = inv.reduce((a, b) => a + b, 0);
+        const ideals = inv.map((w) => (total * w) / invSum);
+        const target = planTotal(total, named.length);
+        const stakes = ideals.map((v) => Math.max(MIN, Math.round(v / STEP) * STEP));
+        const sum = () => stakes.reduce((a, b) => a + b, 0);
+        for (let g = 0; g < 100000 && sum() !== target; g++) {
+          if (sum() > target) {
+            let i = -1;
+            stakes.forEach((s, idx) => { if (s >= MIN + STEP && (i < 0 || s > stakes[i])) i = idx; });
+            if (i < 0) break;
+            stakes[i] -= STEP;
+          } else {
+            let i = 0;
+            stakes.forEach((s, idx) => { if (s > stakes[i]) i = idx; });
+            stakes[i] += STEP;
+          }
+        }
+        const actual = sum();
+        const lines = named.map((l, i) => {
+          const payout = Math.round(stakes[i] * l.odds * 100) / 100;
+          return { ...l, stake: stakes[i], payout, profit: Math.round((payout - actual) * 100) / 100, covers: payout + 1e-9 >= actual, low: ideals[i] < MIN };
+        });
+        return { actual, lines, min: Math.min(...lines.map((l) => l.payout)), max: Math.max(...lines.map((l) => l.payout)), equal: total / invSum, changed: Math.abs(actual - total) > 0.001 };
+      }
+      function renderFolds() {
+        const box = document.getElementById("folds");
+        const n = Math.max(ready().length, matches.length, 4);
+        box.innerHTML = "";
+        for (let f = 2; f <= n; f++) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = f + " 串 1";
+          b.className = folds.includes(f) ? "on" : "";
+          b.onclick = () => { folds = folds.includes(f) ? folds.filter((x) => x !== f) : [...folds, f].sort((a, b) => a - b); draw(); };
+          box.appendChild(b);
+        }
+      }
+      function field(value, oninput, placeholder, width) {
+        const input = document.createElement("input");
+        input.value = value;
+        input.placeholder = placeholder;
+        if (width) input.style.width = width;
+        input.oninput = () => oninput(input.value);
+        return input;
+      }
+      function renderMatches() {
+        const box = document.getElementById("matches");
+        box.innerHTML = "";
+        matches.forEach((match, mi) => {
+          const wrap = document.createElement("div");
+          const head = document.createElement("div");
+          head.className = "row";
+          head.appendChild(field(match.name, (v) => { match.name = v; }, "第" + (mi + 1) + "场"));
+          const del = document.createElement("button");
+          del.type = "button";
+          del.textContent = "删除本场";
+          del.disabled = matches.length <= 2;
+          del.onclick = () => { matches = matches.filter((m) => m.id !== match.id); draw(); };
+          head.appendChild(del);
+          wrap.appendChild(head);
+          match.outcomes.forEach((o) => {
+            const row = document.createElement("div");
+            row.className = "row";
+            row.appendChild(field(o.name, (v) => { o.name = v; draw(); }, "胜 / 平 / 负"));
+            row.appendChild(field(o.odds, (v) => { o.odds = v; draw(); }, "赔率", "100px"));
+            const rm = document.createElement("button");
+            rm.type = "button";
+            rm.textContent = "移除";
+            rm.disabled = match.outcomes.length <= 1;
+            rm.onclick = () => { match.outcomes = match.outcomes.filter((x) => x.id !== o.id); draw(); };
+            row.appendChild(rm);
+            wrap.appendChild(row);
+          });
+          const add = document.createElement("button");
+          add.type = "button";
+          add.textContent = "本场再加一个选项";
+          add.onclick = () => { match.outcomes.push({ id: uid(), name: "", odds: "" }); draw(); };
+          wrap.appendChild(add);
+          box.appendChild(wrap);
+        });
+      }
+      function draw() {
+        renderFolds();
+        renderMatches();
+        const list = ready();
+        const active = folds.filter((f) => f <= list.length);
+        const blocked = folds.filter((f) => f > list.length);
+        const tickets = active.flatMap((f) => ticketsFor(f, list));
+        const result = !folds.length ? { error: "至少勾选一种过关" } : tickets.length ? allocate(Number(document.getElementById("stake").value), tickets) : { error: "请为每场填写大于 1 的赔率" };
+        const out = document.getElementById("out");
+        if (result.error) { out.innerHTML = '<div class="warn"></div>'; out.querySelector(".warn").textContent = result.error; return; }
+        const notes = [];
+        if (blocked.length) notes.push(blocked.map((f) => f + " 串 1").join("、") + " 需要更多已填赔率的场次，这几项先不参与计算。");
+        if (result.changed) notes.push("实际总注额为 " + money(result.actual) + " 元。");
+        if (result.lines.some((l) => l.low)) notes.push("有注的理论注额不足 2 元，已至少分配 2 元。");
+        if (result.lines.some((l) => !l.covers)) notes.push("有注中了也覆盖不了本金。");
+        const rows = result.lines.map((l) => `<tr class="${l.covers ? "" : "bad"}"><td>${escape(l.name)}</td><td>${l.odds}</td><td>${l.stake} 元</td><td>${money(l.payout)} 元</td><td>${l.profit >= 0 ? "+" : ""}${money(l.profit)}</td></tr>`).join("");
+        out.innerHTML = `<div class="stats"><div><span>实际总注额</span><b>${money(result.actual)} 元</b></div><div><span>回报区间</span><b>${money(result.min)}–${money(result.max)}</b></div><div><span>注数</span><b>${result.lines.length}</b></div></div>` + notes.map((n) => `<div class="warn">${escape(n)}</div>`).join("") + `<table><thead><tr><th>组合</th><th>赔率</th><th>注额</th><th>回报</th><th>盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
+      }
+      function escape(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+      document.getElementById("stake").oninput = draw;
+      document.getElementById("add-match").onclick = () => {
+        matches.push({ id: uid(), name: "第" + (matches.length + 1) + "场", outcomes: [{ id: uid(), name: "胜", odds: "" }] });
+        draw();
+      };
+      draw();
+    </script>
+  </body>
+</html>
